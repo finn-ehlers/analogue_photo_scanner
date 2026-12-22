@@ -164,6 +164,8 @@ class CollectionManager:
     def export_collection(self, collection: Collection) -> Path:
         export_root = self.settings.export_path()
         export_root.mkdir(parents=True, exist_ok=True)
+        metadata_dir = export_root / "_metadata"
+        metadata_dir.mkdir(parents=True, exist_ok=True)
         dest = unique_directory(export_root, collection.folder_name)
         tmp = dest.parent / f"{dest.name}.exporting"
         if tmp.exists():
@@ -206,10 +208,11 @@ class CollectionManager:
             "software": "analoge_photo_scanner",
             "photos": exported,
         }
-        (tmp / "collection.json").write_text(json.dumps(sidecar, indent=2, ensure_ascii=False), encoding="utf-8")
+        metadata_path = metadata_dir / f"{dest.name}.json"
+        metadata_path.write_text(json.dumps(sidecar, indent=2, ensure_ascii=False), encoding="utf-8")
         if self.settings.archive_raw_scans:
-            archive = tmp / "raw_scans"
-            archive.mkdir()
+            archive = metadata_dir / "raw_scans" / dest.name
+            archive.mkdir(parents=True, exist_ok=True)
             for scan in collection.scans:
                 src = Path(collection.work_dir) / scan.raw_scan_relpath
                 if src.exists():

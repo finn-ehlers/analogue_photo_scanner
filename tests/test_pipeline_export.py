@@ -18,7 +18,7 @@ def test_two_scans_export_collection_wide_numbers(tmp_path: Path) -> None:
     settings = AppSettings(
         work_dir=str(tmp_path / "work"),
         export_dir=str(tmp_path / "export"),
-        archive_raw_scans=False,
+        archive_raw_scans=True,
     )
     manager = CollectionManager(settings)
     collection = manager.create_collection("Urlaub 1994", 1994, "Test")
@@ -34,5 +34,9 @@ def test_two_scans_export_collection_wide_numbers(tmp_path: Path) -> None:
     jpgs = sorted(dest.glob("*.jpg"))
     assert jpgs
     assert jpgs[0].name.startswith("Urlaub_1994_001")
-    assert (dest / "collection.json").exists()
+    assert {path.suffix.lower() for path in dest.iterdir()} == {".jpg"}
+    metadata_dir = Path(settings.export_dir) / "_metadata"
+    assert (metadata_dir / f"{dest.name}.json").exists()
+    raw_scans = metadata_dir / "raw_scans" / dest.name
+    assert {path.name for path in raw_scans.iterdir()} == {"scan_001.png", "scan_002.png"}
     assert collection.status == "exported"
