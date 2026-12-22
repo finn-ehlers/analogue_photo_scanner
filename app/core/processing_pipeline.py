@@ -7,7 +7,7 @@ import cv2
 
 from app.config.settings import AppSettings
 from app.core.models import Collection, Photo, Scan, new_id
-from app.image.date_stamp import crop_stamp_regions, parse_date_from_text, preprocess_variants
+from app.image.date_stamp import DateResult, crop_stamp_regions, parse_date_from_text, preprocess_variants
 from app.image.orientation import maybe_osd_rotate
 from app.image.photo_splitter import split_photos
 from app.image.quality_checks import assess_region
@@ -21,7 +21,7 @@ class ProcessingPipeline:
         self.settings = settings
         self.tesseract = TesseractClient(settings)
 
-    def process_scan(self, collection: Collection, scan: Scan) -> Scan:
+    def process_scan(self, collection: Collection, scan: Scan, detect_dates: bool = True) -> Scan:
         work = Path(collection.work_dir)
         raw_path = work / scan.raw_scan_relpath
         image = cv2.imread(str(raw_path), cv2.IMREAD_COLOR)
@@ -39,11 +39,14 @@ class ProcessingPipeline:
             scan.photos = []
             logger.warning("No photos detected in %s", raw_path)
             return scan
-        ocr_ready = self.tesseract.available()
+        ocr_ready = detect_dates and self.settings.ocr_enabled and self.tesseract.available()
         for index, region in enumerate(regions, start=1):
             oriented, orientation_status, rotation = maybe_osd_rotate(region.image, ocr_ready)
             warnings = assess_region(region, image.shape)
-            date_result = self._detect_date(oriented, collection.estimated_year)
+            if ocr_ready:
+                date_result = self._detect_date(oriented, collection.estimated_year)
+            else:
+                date_result = DateResult("", None, "none")
             if date_result.confidence == "medium":
                 warnings.append("date_uncertain")
             review = bool(warnings) or orientation_status == "uncertain" or date_result.confidence == "medium"
@@ -71,6 +74,27 @@ class ProcessingPipeline:
         scan.photos = photos
         scan.status = "processed"
         scan.error_message = None
+        return scan
+
+    def detect_dates_for_scan(self, collection: Collection, scan: Scan) -> Scan:
+        """Run OCR separately, so scanning and segmentation stay responsive."""
+        if not self.settings.ocr_enabled or not self.tesseract.available():
+            return scan
+        work = Path(collection.work_dir)
+        for photo in scan.photos:
+            if not self.settings.ocr_enabled:
+                break
+            image = cv2.imread(str(work / photo.segment_relpath), cv2.IMREAD_COLOR)
+            if image is None:
+                continue
+            result = self._detect_date(image, collection.estimated_year)
+            photo.date_text_ocr = result.raw_text or None
+            photo.date_normalized = result.normalized
+            photo.date_confidence = result.confidence
+            photo.ocr_raw_confidence = result.ocr_confidence
+            if result.confidence == "medium" and "date_uncertain" not in photo.warnings:
+                photo.warnings.append("date_uncertain")
+                photo.review_required = True
         return scan
 
     def _detect_date(self, image_bgr, estimated_year: int | None):

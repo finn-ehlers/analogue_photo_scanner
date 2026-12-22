@@ -36,6 +36,13 @@ def run_in_thread(parent, fn: Callable, on_done, on_fail, *args) -> QThread:
     worker.failed.connect(worker.deleteLater)
     thread.finished.connect(thread.deleteLater)
     thread.start()
-    parent._active_thread = thread
-    parent._active_worker = worker
+    threads = getattr(parent, "_background_threads", [])
+    threads.append((thread, worker))
+    parent._background_threads = threads
+
+    def remove_thread() -> None:
+        if (thread, worker) in parent._background_threads:
+            parent._background_threads.remove((thread, worker))
+
+    thread.finished.connect(remove_thread)
     return thread

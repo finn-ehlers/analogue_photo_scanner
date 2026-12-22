@@ -1,3 +1,8 @@
+import json
+
+import pytest
+
+from app.config import settings as settings_module
 from app.config.settings import AppSettings
 from app.core.filename_builder import build_filename
 from app.core.models import Collection, Photo
@@ -51,3 +56,20 @@ def test_filename_includes_high_confidence_date_only() -> None:
     )
     assert build_filename(collection, high, 1, 2) == "Urlaub_1994_001_1994-08-14.jpg"
     assert build_filename(collection, medium, 2, 2) == "Urlaub_1994_002.jpg"
+
+
+def test_date_recognition_is_disabled_by_default() -> None:
+    assert AppSettings().ocr_enabled is False
+
+
+def test_legacy_settings_migrate_date_recognition_to_disabled(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"ocr_enabled": True}), encoding="utf-8")
+    monkeypatch.setattr(settings_module, "settings_path", lambda: path)
+
+    settings = settings_module.load_settings()
+
+    assert settings.ocr_enabled is False
+    assert json.loads(path.read_text(encoding="utf-8"))["settings_version"] == 2

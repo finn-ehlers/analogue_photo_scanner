@@ -6,6 +6,7 @@ import cv2
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFileDialog,
+    QCheckBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import APP_NAME, APP_VERSION
-from app.config.settings import AppSettings, load_settings
+from app.config.settings import AppSettings, load_settings, save_settings
 from app.core.collection_manager import CollectionManager
 from app.core.logging_setup import configure_logging
 from app.core.models import Collection
@@ -39,6 +40,7 @@ class MainWindow(QMainWindow):
         self.manager = CollectionManager(self.settings)
         self.collection: Collection | None = None
         self.busy = False
+        self.pending_ocr = 0
         self.setWindowTitle(f"{APP_NAME} {APP_VERSION}")
         self.resize(1180, 780)
         self._build_ui()
@@ -86,13 +88,17 @@ class MainWindow(QMainWindow):
         self.manual_btn = QPushButton("Foto manuell ausschneiden")
         self.finish_btn = QPushButton("Sammlung abschließen")
         self.pause_btn = QPushButton("Pausieren")
+        self.ocr_toggle = QCheckBox("Datumserkennung")
+        self.ocr_toggle.setChecked(self.settings.ocr_enabled)
         self.scan_btn.clicked.connect(self._start_scan)
         self.import_btn.clicked.connect(self._import_scan)
         self.reprocess_btn.clicked.connect(self._reprocess)
         self.manual_btn.clicked.connect(self._manual_crop)
         self.finish_btn.clicked.connect(self._finalize)
         self.pause_btn.clicked.connect(self._pause)
+        self.ocr_toggle.toggled.connect(self._set_ocr_enabled)
         actions = QHBoxLayout()
+        actions.addWidget(self.ocr_toggle)
         for btn in (self.scan_btn, self.import_btn, self.reprocess_btn, self.manual_btn, self.finish_btn, self.pause_btn):
             actions.addWidget(btn)
         self.review = ReviewWidget()
@@ -194,7 +200,7 @@ class MainWindow(QMainWindow):
             btn.setEnabled(enabled)
         self.reprocess_btn.setEnabled(enabled and bool(col.scans))
         self.manual_btn.setEnabled(enabled and bool(col.scans))
-        self.finish_btn.setEnabled(enabled and col.photo_count() > 0)
+        self.finish_btn.setEnabled(enabled and col.photo_count() > 0 and self.pending_ocr == 0)
 
     def _set_busy(self, message: str) -> None:
         self.busy = True
@@ -238,7 +244,34 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Verarbeitung", scan.error_message)
         else:
             self.statusBar().showMessage(f"Scan {scan.scan_number}: {len([p for p in scan.photos if not p.deleted])} Foto(s)", 5000)
+            if self.settings.ocr_enabled:
+                self.pending_ocr += 1
+                self.statusBar().showMessage("Datumserkennung läuft im Hintergrund – weiterer Scan möglich.", 5000)
+                run_in_thread(
+                    self,
+                    self.manager.detect_dates_for_scan,
+                    self._on_ocr_done,
+                    self._on_ocr_fail,
+                    self.collection,
+                    scan.scan_id,
+                )
         self._refresh_active()
+
+    def _on_ocr_done(self, scan) -> None:
+        self.pending_ocr = max(0, self.pending_ocr - 1)
+        self._refresh_active()
+        self.statusBar().showMessage(f"Datumserkennung für Scan {scan.scan_number} abgeschlossen.", 4000)
+
+    def _on_ocr_fail(self, message: str) -> None:
+        self.pending_ocr = max(0, self.pending_ocr - 1)
+        self._refresh_active()
+        self.statusBar().showMessage(f"Datumserkennung fehlgeschlagen: {message}", 6000)
+
+    def _set_ocr_enabled(self, enabled: bool) -> None:
+        self.settings.ocr_enabled = enabled
+        save_settings(self.settings)
+        message = "Datumserkennung aktiviert – sie läuft nach jedem Scan im Hintergrund." if enabled else "Datumserkennung deaktiviert."
+        self.statusBar().showMessage(message, 4000)
 
     def _on_fail(self, message: str) -> None:
         self._clear_busy()
@@ -281,6 +314,9 @@ class MainWindow(QMainWindow):
 
     def _finalize(self) -> None:
         if self.collection is None or self._guard_busy():
+            return
+        if self.pending_ocr:
+            QMessageBox.information(self, "Bitte warten", "Die Datumserkennung läuft noch. Der Export ist danach möglich.")
             return
         col = self.collection
         review = col.review_count()

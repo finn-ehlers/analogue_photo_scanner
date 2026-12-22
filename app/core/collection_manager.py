@@ -64,7 +64,7 @@ class CollectionManager:
         )
         collection.scans.append(scan)
         self.store.save(collection)
-        self.pipeline.process_scan(collection, scan)
+        self.pipeline.process_scan(collection, scan, detect_dates=False)
         self.store.save(collection)
         return scan
 
@@ -80,7 +80,7 @@ class CollectionManager:
         )
         collection.scans.append(scan)
         self.store.save(collection)
-        self.pipeline.process_scan(collection, scan)
+        self.pipeline.process_scan(collection, scan, detect_dates=False)
         self.store.save(collection)
         return scan
 
@@ -93,7 +93,15 @@ class CollectionManager:
             shutil.rmtree(extract_dir)
         scan.photos = []
         scan.status = "pending"
-        self.pipeline.process_scan(collection, scan)
+        self.pipeline.process_scan(collection, scan, detect_dates=False)
+        self.store.save(collection)
+        return scan
+
+    def detect_dates_for_scan(self, collection: Collection, scan_id: str) -> Scan:
+        scan = collection.find_scan(scan_id)
+        if scan is None:
+            raise KeyError(scan_id)
+        self.pipeline.detect_dates_for_scan(collection, scan)
         self.store.save(collection)
         return scan
 

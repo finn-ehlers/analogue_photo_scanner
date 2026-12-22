@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from pathlib import Path
 
 from app.core.models import Collection, utc_now
@@ -14,14 +15,16 @@ class SessionStore:
     def __init__(self, work_root: Path) -> None:
         self.work_root = work_root
         self.work_root.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
 
     def session_path(self, collection: Collection) -> Path:
         return Path(collection.work_dir) / "session.json"
 
     def save(self, collection: Collection) -> None:
-        collection.updated_at = utc_now()
-        path = self.session_path(collection)
-        atomic_write_text(path, json.dumps(collection.to_dict(), indent=2, ensure_ascii=False))
+        with self._lock:
+            collection.updated_at = utc_now()
+            path = self.session_path(collection)
+            atomic_write_text(path, json.dumps(collection.to_dict(), indent=2, ensure_ascii=False))
         logger.info("Session saved: %s", path)
 
     def load(self, session_file: Path) -> Collection:

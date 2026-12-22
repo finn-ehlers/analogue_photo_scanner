@@ -13,6 +13,7 @@ def settings_path() -> Path:
 
 @dataclass
 class AppSettings:
+    settings_version: int = 2
     work_dir: str = str(Path.home() / "Documents" / "AnalogScanner" / "work")
     export_dir: str = str(Path.home() / "Pictures" / "Analog")
     naps2_console: str = r"C:\Program Files\NAPS2\NAPS2.Console.exe"
@@ -31,6 +32,7 @@ class AppSettings:
     ocr_year_max: int = 2015
     ocr_high_confidence: float = 70.0
     ocr_medium_confidence: float = 45.0
+    ocr_enabled: bool = False
     scan_timeout_seconds: int = 300
     extra: dict = field(default_factory=dict)
 
@@ -49,6 +51,12 @@ def load_settings() -> AppSettings:
         return settings
     data = json.loads(path.read_text(encoding="utf-8"))
     known = {k: v for k, v in data.items() if k in AppSettings.__dataclass_fields__}
+    if "settings_version" not in data:
+        # Older releases defaulted to OCR on, so migrate their saved default once.
+        known["ocr_enabled"] = False
+        settings = AppSettings(**known)
+        save_settings(settings)
+        return settings
     return AppSettings(**known)
 
 
